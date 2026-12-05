@@ -1,4 +1,5 @@
 import ConfirmButton from "@/components/ConfirmButton";
+import LinkText from "@/components/LinkText";
 import { notFound, redirect } from "next/navigation";
 import Header from "@/components/Header";
 import AutoRefresh from "@/components/AutoRefresh";
@@ -10,6 +11,8 @@ import { requireUser } from "@/lib/session";
 import { displayNames, overallFor } from "@/lib/status";
 import { leaveWorkshop } from "@/app/actions";
 import StepCard from "./StepCard";
+import GeneralHelp from "./GeneralHelp";
+import { GENERAL_HELP } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -52,8 +55,8 @@ export default async function StudentWorkshop({ params }: PageProps<"/student/[i
             <Link href={`/student/courses/${course._id}`} className="underline decoration-dotted hover:text-peri">◀ {course.title}</Link>
           </p>
         )}
-        <Window title={w.title} tone={overall === "needs_help" ? "tang" : "mint"} aside={<OverallBadge value={overall} />} className="mb-6">
-          {w.description && <p>{w.description}</p>}
+        <Window title={w.title} tone={overall === "needs_help" ? "tang" : "mint"} aside={<OverallBadge value={overall} />} className="mb-6" bodyClassName="relative p-4">
+          {w.description && <p><LinkText text={w.description} /></p>}
           <p className="text-sm opacity-70">Teacher: {w.teacherName}</p>
           {namesakes.length > 1 && (
             <p className="mt-2 rounded-[5px] border-2 border-ink bg-paper p-2 text-sm">
@@ -73,6 +76,7 @@ export default async function StudentWorkshop({ params }: PageProps<"/student/[i
           {overall === "completed" && (
             <p className="mt-3 rounded-[5px] border-2 border-ink bg-leaf p-2 text-sm font-semibold">★ All steps done. Nice work!</p>
           )}
+          <GeneralHelp workshopId={w._id} state={p.steps[GENERAL_HELP]} studentName={p.studentName} studentId={user._id} disabled={!w.isOpen} />
         </Window>
 
         <ol className="space-y-4">

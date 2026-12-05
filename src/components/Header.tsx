@@ -14,7 +14,7 @@ export default function Header({ user }: { user: UserDoc | null }) {
           {user && <HomeButton href={home} />}
           <Link href={home} className="flex items-center gap-2 text-lg font-bold">
             <CatIcon />
-            Forward Deploy Workshop
+            Forward Deploy Learning
           </Link>
         </div>
         {user && (

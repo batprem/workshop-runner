@@ -1,14 +1,18 @@
 "use client";
 
+import LinkText from "@/components/LinkText";
 import { useState } from "react";
 import { setStepStatus } from "@/app/actions";
 import HelpThread from "@/components/HelpThread";
 import SubmitButton from "@/components/SubmitButton";
+import AskForm from "./AskForm";
 import type { StepProgress, WorkshopStep } from "@/lib/types";
 
 export default function StepCard({
-  index, workshopId, step, state, disabled, studentName, studentId,
+  index, workshopId, step, state, disabled, studentName, studentId, preview = false,
 }: {
+  /** Teacher preview: the buttons are drawn as students see them but do nothing. */
+  preview?: boolean;
   studentName: string;
   /** The signed-in student, so they can edit their own messages. */
   studentId: string;
@@ -33,7 +37,7 @@ export default function StepCard({
         <span className="text-sm font-normal">{status === "done" ? "Done" : status === "stuck" ? "Help requested" : `Step ${index}`}</span>
       </div>
       <div className="p-4">
-        {step.description && <p className="mb-3">{step.description}</p>}
+        {step.description && <p className="mb-3"><LinkText text={step.description} /></p>}
 
         {status === "stuck" && (
           <div className="mb-3 space-y-2 rounded-[5px] border-2 border-ink bg-cream p-2">
@@ -43,17 +47,25 @@ export default function StepCard({
               stepId={step.id}
               studentName={studentName}
               note={state?.note}
+              noteImage={state?.noteImage}
               noteEdited={Boolean(state?.noteEditedAt)}
               viewerId={studentId}
               canEditNote={!disabled}
               since={new Date(state?.updatedAt ?? 0).toISOString()}
-              replies={state?.replies?.map((r) => ({ id: r.id, authorId: r.authorId, authorName: r.authorName, role: r.role, text: r.text, at: new Date(r.at).toISOString(), edited: Boolean(r.editedAt) }))}
+              replies={state?.replies?.map((r) => ({ id: r.id, authorId: r.authorId, authorName: r.authorName, role: r.role, text: r.text, image: r.image, at: new Date(r.at).toISOString(), edited: Boolean(r.editedAt) }))}
               canReply={!disabled}
             />
           </div>
         )}
 
-        {!disabled && (
+        {preview && (
+          <div className="pointer-events-none flex flex-wrap gap-2" aria-hidden>
+            <span className="btn btn-primary">Mark done</span>
+            <span className="btn btn-danger">I need help</span>
+          </div>
+        )}
+
+        {!disabled && !preview && (
           <>
             {status === "todo" && !asking && (
               <div className="flex flex-wrap gap-2">
@@ -66,14 +78,7 @@ export default function StepCard({
             )}
 
             {status === "todo" && asking && (
-              <form action={setStepStatus} className="space-y-2" onSubmit={() => setAsking(false)}>
-                <Hidden workshopId={workshopId} stepId={step.id} status="stuck" />
-                <textarea name="note" rows={2} maxLength={500} autoFocus placeholder="What's going wrong? (optional)" className="field" />
-                <div className="flex flex-wrap gap-2">
-                  <SubmitButton className="btn-danger" pendingText="Sending…">Send help request</SubmitButton>
-                  <button type="button" onClick={() => setAsking(false)} className="btn">Cancel</button>
-                </div>
-              </form>
+              <AskForm workshopId={workshopId} stepId={step.id} onClose={() => setAsking(false)} />
             )}
 
             {status === "stuck" && (

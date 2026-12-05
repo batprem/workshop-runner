@@ -5,9 +5,15 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { staffWorkshop } from "@/lib/access";
-import { assists, courses, ensureIndexes, enrollments, progress, users, workshops } from "@/lib/mongo";
-import { DEVICE_COOKIE, SESSION_COOKIE, getCurrentUser, homeFor, requireUser } from "@/lib/session";
-import type { Role, StepStatus, WorkshopStep } from "@/lib/types";
+import { joinByCode, normalizeCode } from "@/lib/join";
+import { saveImage } from "@/lib/uploads";
+import { assists, comments, courses, ensureIndexes, enrollments, progress, quizzes, readings, reads, responses, users, workshops } from "@/lib/mongo";
+import { DEVICE_COOKIE, SESSION_COOKIE, getCurrentUser, homeFor, makeReturnCode, requireUser } from "@/lib/session";
+import { GENERAL_HELP, type Role, type StepStatus, type WorkshopStep } from "@/lib/types";
+
+/** True for real step ids and for the reserved workshop-level help request. */
+const hasStep = (w: { steps: WorkshopStep[] }, stepId: string) =>
+  stepId === GENERAL_HELP || w.steps.some((s) => s.id === stepId);
 
 export type ActionState = { error?: string } | undefined;
 
@@ -24,6 +30,7 @@ export async function login(_prev: ActionState, formData: FormData): Promise<Act
   const name = String(formData.get("name") ?? "").trim();
   const role = String(formData.get("role") ?? "") as Role;
   const pin = String(formData.get("pin") ?? "");
+  const returnCode = String(formData.get("code") ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
   if (!name || name.length > 60) return { error: "Please enter your name (max 60 characters)." };
   if (role !== "teacher" && role !== "student" && role !== "ta") return { error: "Choose student, TA or teacher." };
@@ -56,7 +63,34 @@ export async function login(_prev: ActionState, formData: FormData): Promise<Act
     const deviceId = store.get(DEVICE_COOKIE)?.value || randomUUID();
     store.set(DEVICE_COOKIE, deviceId, { ...COOKIE_OPTS, maxAge: 60 * 60 * 24 * 365 });
 
-    id = (await col.findOne({ role, nameKey, deviceId }))?._id;
+    if (returnCode) {
+      // Coming back on another device: name + return code reach the existing account.
+      const found = await col.findOne({ role, nameKey, returnCode });
+      if (!found) return { error: "No student with that name and return code." };
+      id = found._id;
+      if (found.deviceId !== deviceId) {
+        // Move the account to this browser so the name alone works here from now on.
+        const move = () => col.updateOne({ _id: found._id }, { $set: { deviceId } });
+        try {
+          await move();
+        } catch (e) {
+          if (!isDuplicateKey(e)) throw e;
+          // This browser already made an account under the same name. Drop it if it was never used.
+          const stray = await col.findOne({ role, nameKey, deviceId });
+          const used =
+            !stray ||
+            (await (await progress()).findOne({ studentId: stray._id }, { projection: { _id: 1 } })) ||
+            (await (await enrollments()).findOne({ studentId: stray._id }, { projection: { _id: 1 } }));
+          if (stray && !used) {
+            await col.deleteOne({ _id: stray._id });
+            await move().catch((e2) => {
+              if (!isDuplicateKey(e2)) throw e2;
+            });
+          }
+        }
+      }
+    }
+    id ??= (await col.findOne({ role, nameKey, deviceId }))?._id;
     if (!id) {
       // Accounts created before devices were tracked: the first browser to sign in keeps it.
       const claimed = await col.findOneAndUpdate(
@@ -69,7 +103,7 @@ export async function login(_prev: ActionState, formData: FormData): Promise<Act
     if (!id) {
       id = randomUUID();
       try {
-        await col.insertOne({ _id: id, name, nameKey, role, deviceId, createdAt: new Date() });
+        await col.insertOne({ _id: id, name, nameKey, role, deviceId, returnCode: makeReturnCode(), createdAt: new Date() });
       } catch (e) {
         if (!isDuplicateKey(e)) throw e;
         id = (await col.findOne({ role, nameKey, deviceId }))?._id; // double-submitted form
@@ -79,7 +113,9 @@ export async function login(_prev: ActionState, formData: FormData): Promise<Act
   if (!id) return { error: "Could not sign you in. Please try again." };
 
   store.set(SESSION_COOKIE, id, COOKIE_OPTS);
-  redirect(homeFor(role));
+  // Signing in from a scanned QR link: continue to the join page instead of the home page.
+  const joinCode = normalizeCode(String(formData.get("join") ?? ""));
+  redirect(joinCode && role !== "teacher" ? `/join/${joinCode}` : homeFor(role));
 }
 
 export async function logout() {
@@ -133,15 +169,47 @@ export async function createCourse(_prev: ActionState, formData: FormData): Prom
   redirect(`/teacher/courses/${id}`);
 }
 
-/** Deletes the course only. Its workshops and their student progress are kept as standalone workshops. */
+/**
+ * Deletes the course. Its workshops and their student progress are kept as standalone workshops;
+ * reading and quizzes only exist inside a course, so they go with it.
+ */
 export async function deleteCourse(courseId: string) {
   const c = await ownedCourse(courseId);
+  const [readingIds, quizIds] = await Promise.all([
+    (await readings()).distinct("_id", { courseId: c._id }),
+    (await quizzes()).distinct("_id", { courseId: c._id }),
+  ]);
   await Promise.all([
+    (await reads()).deleteMany({ readingId: { $in: readingIds } }),
+    (await comments()).deleteMany({ readingId: { $in: readingIds } }),
+    (await responses()).deleteMany({ quizId: { $in: quizIds } }),
+    (await readings()).deleteMany({ courseId: c._id }),
+    (await quizzes()).deleteMany({ courseId: c._id }),
     (await workshops()).updateMany({ courseId: c._id }, { $unset: { courseId: "" } }),
     (await enrollments()).deleteMany({ courseId: c._id }),
     (await courses()).deleteOne({ _id: c._id }),
   ]);
   redirect("/teacher");
+}
+
+/**
+ * Removes a student from a course along with what they did in it: workshop progress, read
+ * receipts and quiz answers. Their reading comments stay. Nothing stops them joining again.
+ */
+export async function removeStudent(courseId: string, studentId: string) {
+  const c = await ownedCourse(courseId);
+  const [workshopIds, readingIds, quizIds] = await Promise.all([
+    (await workshops()).distinct("_id", { courseId: c._id }),
+    (await readings()).distinct("_id", { courseId: c._id }),
+    (await quizzes()).distinct("_id", { courseId: c._id }),
+  ]);
+  await Promise.all([
+    (await enrollments()).deleteOne({ _id: `${c._id}:${studentId}` }),
+    (await progress()).deleteMany({ studentId, workshopId: { $in: workshopIds } }),
+    (await reads()).deleteMany({ studentId, readingId: { $in: readingIds } }),
+    (await responses()).deleteMany({ studentId, quizId: { $in: quizIds } }),
+  ]);
+  revalidatePath(`/teacher/courses/${c._id}`);
 }
 
 /** Moves one of the teacher's workshops into a course, or out of it when `courseId` is empty. */
@@ -196,6 +264,48 @@ export async function createWorkshop(_prev: ActionState, formData: FormData): Pr
   redirect(`/teacher/${id}`);
 }
 
+/**
+ * Saves a workshop's title, description and steps. A row that carries the id of a step the
+ * workshop already has keeps that id, so students' progress on it survives renames and
+ * reordering; rows without one become new steps.
+ */
+export async function updateWorkshop(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const teacher = await requireUser("teacher");
+  const workshopId = String(formData.get("workshopId") ?? "");
+  const w = await (await workshops()).findOne({ _id: workshopId, teacherId: teacher._id });
+  if (!w) return { error: "That workshop no longer exists." };
+
+  const title = String(formData.get("title") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const ids = formData.getAll("stepId").map((v) => String(v));
+  const titles = formData.getAll("stepTitle").map((v) => String(v).trim());
+  const hints = formData.getAll("stepHint").map((v) => String(v).trim());
+  if (!title) return { error: "Give the workshop a title." };
+
+  const existing = new Set(w.steps.map((s) => s.id));
+  const used = new Set<string>();
+  const steps: WorkshopStep[] = [];
+  titles.forEach((t, i) => {
+    if (!t) return;
+    // Only ids this workshop really has, and each at most once; anything else is a new step.
+    const keep = existing.has(ids[i]) && !used.has(ids[i]);
+    const id = keep ? ids[i] : randomUUID();
+    used.add(id);
+    const hint = hints[i]?.slice(0, 300);
+    steps.push({ id, title: t.slice(0, 120), ...(hint ? { description: hint } : {}) });
+  });
+  if (steps.length === 0) return { error: "Add at least one step." };
+
+  await (await workshops()).updateOne(
+    { _id: w._id },
+    description ? { $set: { title, description, steps } } : { $set: { title, steps }, $unset: { description: "" } },
+  );
+  revalidatePath(`/teacher/${w._id}`);
+  revalidatePath(`/student/${w._id}`);
+  if (w.courseId) revalidatePath(`/teacher/courses/${w.courseId}`);
+  redirect(`/teacher/${w._id}`);
+}
+
 async function ownedWorkshop(workshopId: string) {
   const teacher = await requireUser("teacher");
   const w = await (await workshops()).findOne({ _id: workshopId, teacherId: teacher._id });
@@ -240,18 +350,23 @@ export async function replyHelp(formData: FormData) {
   const workshopId = String(formData.get("workshopId") ?? "");
   const stepId = String(formData.get("stepId") ?? "");
   const text = String(formData.get("text") ?? "").trim().slice(0, 500);
-  if (!text) return;
+  const file = formData.get("image");
+  if (!text && !(file instanceof File && file.size > 0)) return;
 
   const isStudent = user.role === "student";
   const w = isStudent ? await (await workshops()).findOne({ _id: workshopId }) : await staffWorkshop(user, workshopId);
-  if (!w || !w.steps.some((s) => s.id === stepId)) throw new Error("Workshop not found");
+  if (!w || !hasStep(w, stepId)) throw new Error("Workshop not found");
   const studentId = isStudent ? user._id : String(formData.get("studentId") ?? "");
+  const stuck = { _id: `${workshopId}:${studentId}`, studentId, [`steps.${stepId}.status`]: "stuck" };
+  // Only write the file once we know there is an open request to attach it to.
+  if (!(await (await progress()).countDocuments(stuck, { limit: 1 }))) return;
+  const image = await saveImage(file);
 
   const now = new Date();
   await (await progress()).updateOne(
-    { _id: `${workshopId}:${studentId}`, studentId, [`steps.${stepId}.status`]: "stuck" },
+    stuck,
     {
-      $push: { [`steps.${stepId}.replies`]: { id: randomUUID(), authorId: user._id, authorName: user.name, role: user.role, text, at: now } },
+      $push: { [`steps.${stepId}.replies`]: { id: randomUUID(), authorId: user._id, authorName: user.name, role: user.role, text, ...(image ? { image } : {}), at: now } },
       ...(isStudent ? { $set: { lastActiveAt: now } } : {}),
     },
   );
@@ -275,7 +390,7 @@ export async function editHelpMessage(formData: FormData) {
 
   const isStudent = user.role === "student";
   const w = isStudent ? await (await workshops()).findOne({ _id: workshopId }) : await staffWorkshop(user, workshopId);
-  if (!w || !w.steps.some((s) => s.id === stepId)) throw new Error("Workshop not found");
+  if (!w || !hasStep(w, stepId)) throw new Error("Workshop not found");
   const studentId = isStudent ? user._id : String(formData.get("studentId") ?? "");
   const stuck = { _id: `${workshopId}:${studentId}`, studentId, [`steps.${stepId}.status`]: "stuck" };
   const now = new Date();
@@ -305,17 +420,9 @@ export async function joinAsTa(_prev: ActionState, formData: FormData): Promise<
   const code = String(formData.get("code") ?? "").trim().toUpperCase();
   if (!code) return { error: "Enter the join code from the teacher." };
 
-  const [w, c] = await Promise.all([(await workshops()).findOne({ code }), (await courses()).findOne({ code })]);
-  if (!w && !c) return { error: "That code was not found. Check it with the teacher." };
-
-  await ensureIndexes();
-  const target = c ? { courseId: c._id } : { workshopId: w!._id };
-  await (await assists()).updateOne(
-    { _id: `${ta._id}:${c ? c._id : w!._id}` },
-    { $setOnInsert: { taId: ta._id, ...target, joinedAt: new Date() } },
-    { upsert: true },
-  );
-  redirect(c ? `/ta/courses/${c._id}` : `/ta/${w!._id}`);
+  const res = await joinByCode(ta, code);
+  if ("error" in res) return { error: res.error };
+  redirect(res.dest);
 }
 
 export async function leaveAssist(targetId: string) {
@@ -331,32 +438,9 @@ export async function joinWorkshop(_prev: ActionState, formData: FormData): Prom
   const code = String(formData.get("code") ?? "").trim().toUpperCase();
   if (!code) return { error: "Enter the join code from your teacher." };
 
-  const w = await (await workshops()).findOne({ code });
-  if (!w) {
-    // Not a workshop code: it may be a course code, which enrols the student in the whole course.
-    const c = await (await courses()).findOne({ code });
-    if (!c) return { error: "That code was not found. Check it with your teacher." };
-    await ensureIndexes();
-    await (await enrollments()).updateOne(
-      { _id: `${c._id}:${student._id}` },
-      { $setOnInsert: { courseId: c._id, studentId: student._id, joinedAt: new Date() } },
-      { upsert: true },
-    );
-    redirect(`/student/courses/${c._id}`);
-  }
-  if (!w.isOpen) return { error: "This workshop is closed." };
-
-  await ensureIndexes();
-  const now = new Date();
-  await (await progress()).updateOne(
-    { _id: `${w._id}:${student._id}` },
-    {
-      $setOnInsert: { workshopId: w._id, studentId: student._id, steps: {}, joinedAt: now },
-      $set: { studentName: student.name, lastActiveAt: now },
-    },
-    { upsert: true },
-  );
-  redirect(`/student/${w._id}`);
+  const res = await joinByCode(student, code);
+  if ("error" in res) return { error: res.error };
+  redirect(res.dest);
 }
 
 export async function setStepStatus(formData: FormData) {
@@ -366,17 +450,23 @@ export async function setStepStatus(formData: FormData) {
   const status = String(formData.get("status") ?? "") as StepStatus;
   const note = String(formData.get("note") ?? "").trim().slice(0, 500);
 
-  if (!["todo", "done", "stuck"].includes(status)) throw new Error("Bad status");
+  // The general help request has no step to finish, so "done" is not a state it can take.
+  const allowed = stepId === GENERAL_HELP ? ["todo", "stuck"] : ["todo", "done", "stuck"];
+  if (!allowed.includes(status)) throw new Error("Bad status");
   const w = await (await workshops()).findOne({ _id: workshopId });
-  if (!w || !w.steps.some((s) => s.id === stepId)) throw new Error("Unknown step");
+  if (!w || !hasStep(w, stepId)) throw new Error("Unknown step");
   if (!w.isOpen) throw new Error("Workshop is closed");
+
+  const mine = { _id: `${workshopId}:${student._id}`, studentId: student._id };
+  // Only write the file once we know there is a progress doc to attach it to.
+  const noteImage = status === "stuck" && (await (await progress()).countDocuments(mine, { limit: 1 })) ? await saveImage(formData.get("image")) : undefined;
 
   const now = new Date();
   await (await progress()).updateOne(
-    { _id: `${workshopId}:${student._id}`, studentId: student._id },
+    mine,
     {
       $set: {
-        [`steps.${stepId}`]: { status, note: status === "stuck" ? note || undefined : undefined, updatedAt: now },
+        [`steps.${stepId}`]: { status, note: status === "stuck" ? note || undefined : undefined, ...(noteImage ? { noteImage } : {}), updatedAt: now },
         lastActiveAt: now,
       },
     },

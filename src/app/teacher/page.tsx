@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Header from "@/components/Header";
+import NewMenu from "@/components/NewMenu";
 import Window from "@/components/Window";
 import WorkshopCard from "@/components/WorkshopCard";
 import { courses, enrollments, progress, workshops } from "@/lib/mongo";
@@ -63,7 +64,7 @@ export default async function TeacherHome() {
         <section>
           <div className="mb-4 flex items-center justify-between gap-3">
             <h2 className="text-3xl font-bold">{courseList.length ? "Workshops without a course" : "Your workshops"}</h2>
-            <Link href="/teacher/new" className="btn btn-primary">+ New workshop</Link>
+            <NewMenu courses={courseList.map((c) => ({ id: c._id, title: c.title }))} />
           </div>
           {standalone.length === 0 ? (
             <div className="checker p-8 text-center">

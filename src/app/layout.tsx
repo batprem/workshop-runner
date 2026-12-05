@@ -5,7 +5,7 @@ import "./globals.css";
 const pixel = Pixelify_Sans({ variable: "--font-pixel", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Forward Deploy Workshop",
+  title: "Forward Deploy Learning",
   description: "Run online workshops and see which students need help",
 };
 

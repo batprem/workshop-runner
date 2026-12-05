@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { editHelpMessage, replyHelp } from "@/app/actions";
+import { ImageButton, ImagePreview, useImagePicker } from "@/components/ImagePicker";
 import SubmitButton from "@/components/SubmitButton";
 import { ago } from "@/lib/ago";
 import { ROLE_LABEL, type Role } from "@/lib/types";
@@ -12,6 +13,8 @@ export interface ThreadEntry {
   role: Role;
   authorId: string;
   text: string;
+  /** Stored file name of an attached image. */
+  image?: string;
   at: string; // ISO time
   edited?: boolean;
 }
@@ -27,6 +30,7 @@ export default function HelpThread({
   studentId,
   studentName,
   note,
+  noteImage,
   since,
   noteEdited = false,
   replies = [],
@@ -41,6 +45,8 @@ export default function HelpThread({
   studentId?: string;
   studentName: string;
   note?: string;
+  /** Stored file name of the image sent with the request. */
+  noteImage?: string;
   /** When help was requested (ISO). */
   since: string;
   noteEdited?: boolean;
@@ -56,6 +62,8 @@ export default function HelpThread({
   actions?: React.ReactNode;
 }) {
   const target = { workshopId, stepId, studentId };
+  const picker = useImagePicker();
+
   return (
     // The ::before is the timeline rail that the avatars sit on.
     <div className="relative before:absolute before:top-2 before:bottom-2 before:left-[0.75rem] before:w-0.5 before:bg-ink/40">
@@ -67,6 +75,7 @@ export default function HelpThread({
           at={since}
           edited={noteEdited}
           text={note}
+          image={noteImage}
           emptyText="No note left."
           edit={canEditNote ? { ...target, messageId: "note", onSaved: onSent } : undefined}
         />
@@ -79,6 +88,7 @@ export default function HelpThread({
             at={m.at}
             edited={m.edited}
             text={m.text}
+            image={m.image}
             edit={canReply && viewerId && m.authorId === viewerId ? { ...target, messageId: m.id, onSaved: onSent } : undefined}
           />
         ))}
@@ -88,6 +98,7 @@ export default function HelpThread({
         <form
           action={async (fd) => {
             await replyHelp(fd);
+            picker.clear();
             await onSent?.();
           }}
           className="relative mt-3 ml-9 overflow-hidden rounded-[5px] border-2 border-ink bg-paper"
@@ -98,7 +109,7 @@ export default function HelpThread({
           {canReply && (
             <textarea
               name="text"
-              required
+              required={!picker.preview}
               rows={2}
               maxLength={500}
               placeholder="Write a reply…"
@@ -107,9 +118,12 @@ export default function HelpThread({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
               }}
+              onPaste={picker.onPaste}
             />
           )}
+          <ImagePreview picker={picker} className="px-3 pb-2" />
           <div className="flex flex-wrap items-center justify-end gap-2 border-t-2 border-ink bg-cream px-2 py-1.5">
+            {canReply && <ImageButton picker={picker} className="btn-sm mr-auto" />}
             {actions}
             {canReply && <SubmitButton className="btn-primary btn-sm" pendingText="Sending…">Reply</SubmitButton>}
           </div>
@@ -128,13 +142,15 @@ interface EditTarget {
 }
 
 function Comment({
-  name, role, verb, at, text, emptyText, edited, edit,
+  name, role, verb, at, text, image, emptyText, edited, edit,
 }: {
   name: string;
   role: Role;
   verb: string;
   at: string;
   text?: string;
+  /** Stored file name of an attached image. */
+  image?: string;
   /** Shown when there is no text, e.g. a help request sent without a note. */
   emptyText?: string;
   edited?: boolean;
@@ -196,7 +212,15 @@ function Comment({
             </div>
           </form>
         ) : (
-          <p className="px-3 py-2 text-sm break-words whitespace-pre-wrap">{text ?? <span className="opacity-60">{emptyText}</span>}</p>
+          (text || !image) && (
+            <p className="px-3 py-2 text-sm break-words whitespace-pre-wrap">{text ?? <span className="opacity-60">{emptyText}</span>}</p>
+          )
+        )}
+        {image && (
+          <a href={`/api/uploads/${image}`} target="_blank" rel="noreferrer" className="block px-3 pb-2 first:pt-2">
+            {/* eslint-disable-next-line @next/next/no-img-element -- served from local disk behind auth */}
+            <img src={`/api/uploads/${image}`} alt="Attached image" loading="lazy" className="max-h-72 max-w-full rounded-[3px] border-2 border-ink object-contain" />
+          </a>
         )}
       </article>
     </li>

@@ -40,6 +40,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# images attached to help replies
+/uploads/
+
 # local dev server log
 .logs/
 

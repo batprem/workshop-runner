@@ -1,12 +1,14 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import AutoRefresh from "@/components/AutoRefresh";
 import ConfirmButton from "@/components/ConfirmButton";
 import CopyButton from "@/components/CopyButton";
 import Header from "@/components/Header";
+import Window from "@/components/Window";
 import WorkshopCard from "@/components/WorkshopCard";
 import { leaveAssist } from "@/app/actions";
 import { taCourse } from "@/lib/access";
-import { progress, workshops } from "@/lib/mongo";
+import { comments, progress, readings, workshops } from "@/lib/mongo";
 import { requireUser } from "@/lib/session";
 import { buildBoard } from "@/lib/status";
 
@@ -21,6 +23,14 @@ export default async function TaCourse({ params }: PageProps<"/ta/courses/[id]">
   const list = await (await workshops()).find({ courseId: id }).sort({ createdAt: 1 }).toArray();
   const pcol = await progress();
   const boards = await Promise.all(list.map(async (w) => buildBoard(w, await pcol.find({ workshopId: w._id }).toArray())));
+  const readingList = await (await readings()).find({ courseId: id }, { projection: { title: 1 } }).sort({ createdAt: 1 }).toArray();
+  const commentCount = new Map(
+    (
+      await (await comments())
+        .aggregate<{ _id: string; n: number }>([{ $match: { readingId: { $in: readingList.map((r) => r._id) } } }, { $group: { _id: "$readingId", n: { $sum: 1 } } }])
+        .toArray()
+    ).map((x) => [x._id, x.n]),
+  );
 
   return (
     <>
@@ -57,6 +67,21 @@ export default async function TaCourse({ params }: PageProps<"/ta/courses/[id]">
               </li>
             ))}
           </ol>
+        )}
+
+        {readingList.length > 0 && (
+          <Window title="Reading" tone="bubble" bodyClassName="" className="mt-8 max-w-xl">
+            <ul>
+              {readingList.map((r) => (
+                <li key={r._id}>
+                  <Link href={`/ta/readings/${r._id}`} className="flex items-center gap-2 border-t-2 border-dotted border-ink/30 px-4 py-2 first:border-t-0 hover:bg-paper">
+                    <span className="flex-1 truncate font-semibold">{r.title}</span>
+                    <span className="badge num bg-paper">{commentCount.get(r._id) ?? 0} comments</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Window>
         )}
       </main>
     </>

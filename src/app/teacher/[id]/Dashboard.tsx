@@ -6,7 +6,28 @@ import { ago } from "@/lib/ago";
 import HelpThread from "@/components/HelpThread";
 import { Meter, OverallBadge } from "@/components/StatusBadge";
 import Window, { type Tone } from "@/components/Window";
-import type { BoardData } from "@/lib/types";
+import type { BoardData, StudentOverall, StudentRow } from "@/lib/types";
+
+/** Order of the Status column when sorted ascending: least to most finished. */
+const STATUS_ORDER: Record<StudentOverall, number> = { not_started: 0, in_progress: 1, needs_help: 2, completed: 3 };
+
+type SortKey = "student" | "status" | "progress" | "active";
+type Sort = { key: SortKey; dir: "asc" | "desc" };
+
+/** Ascending comparison for each sortable column. */
+const COMPARE: Record<SortKey, (a: StudentRow, b: StudentRow) => number> = {
+  student: (a, b) => a.studentName.localeCompare(b.studentName, undefined, { numeric: true, sensitivity: "base" }),
+  status: (a, b) => STATUS_ORDER[a.overall] - STATUS_ORDER[b.overall],
+  progress: (a, b) => a.doneCount - b.doneCount,
+  active: (a, b) => Date.parse(a.lastActiveAt) - Date.parse(b.lastActiveAt),
+};
+
+const COLUMNS: { key: SortKey; label: string }[] = [
+  { key: "student", label: "Student" },
+  { key: "status", label: "Status" },
+  { key: "progress", label: "Progress" },
+  { key: "active", label: "Last active" },
+];
 
 export default function Dashboard({ initial, viewerId }: { initial: BoardData; /** Signed-in teacher or TA, so they can edit their own replies. */ viewerId: string }) {
   const [board, setBoard] = useState(initial);
@@ -14,6 +35,7 @@ export default function Dashboard({ initial, viewerId }: { initial: BoardData; /
   const [pending, start] = useTransition();
   // Which help requests are expanded. Kept by key so it survives the 4s polling refresh.
   const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [sort, setSort] = useState<Sort | null>(null);
 
   function toggle(key: string) {
     setOpen((prev) => {
@@ -43,7 +65,12 @@ export default function Dashboard({ initial, viewerId }: { initial: BoardData; /
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial.workshop.id]);
 
-  const { summary, rows, help, workshop } = board;
+  const { summary, help, workshop } = board;
+  // Unsorted keeps the server's order (students who need help first). Sorting is stable, so that
+  // order still breaks ties.
+  const rows = sort
+    ? board.rows.toSorted((a, b) => COMPARE[sort.key](a, b) * (sort.dir === "asc" ? 1 : -1))
+    : board.rows;
   const total = workshop.steps.length;
 
   return (
@@ -92,6 +119,7 @@ export default function Dashboard({ initial, viewerId }: { initial: BoardData; /
                         studentId={h.studentId}
                         studentName={h.studentName}
                         note={h.note}
+                        noteImage={h.noteImage}
                         since={h.since}
                         noteEdited={h.noteEdited}
                         replies={h.replies}
@@ -139,10 +167,23 @@ export default function Dashboard({ initial, viewerId }: { initial: BoardData; /
             <table className="w-full">
               <thead className="border-b-2 border-ink bg-paper text-left text-sm">
                 <tr>
-                  <th className="px-4 py-2">Student</th>
-                  <th className="px-4 py-2">Status</th>
-                  <th className="px-4 py-2">Progress</th>
-                  <th className="px-4 py-2">Last active</th>
+                  {COLUMNS.map((c) => {
+                    const dir = sort?.key === c.key ? sort.dir : null;
+                    return (
+                      <th key={c.key} className="px-4 py-2" aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}>
+                        <button
+                          type="button"
+                          // Click cycles ascending, descending, then back to the default order.
+                          onClick={() => setSort(dir === null ? { key: c.key, dir: "asc" } : dir === "asc" ? { key: c.key, dir: "desc" } : null)}
+                          title={`Sort by ${c.label.toLowerCase()}`}
+                          className="inline-flex cursor-pointer items-center gap-1 font-bold whitespace-nowrap hover:underline"
+                        >
+                          {c.label}
+                          <span aria-hidden className={dir ? "" : "opacity-40"}>{dir === "asc" ? "▲" : dir === "desc" ? "▼" : "↕"}</span>
+                        </button>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
@@ -163,11 +204,6 @@ export default function Dashboard({ initial, viewerId }: { initial: BoardData; /
             </table>
           </div>
         )}
-        <ol className="flex flex-wrap gap-x-4 gap-y-1 border-t-2 border-ink bg-paper px-4 py-2 text-sm">
-          {workshop.steps.map((s, i) => (
-            <li key={s.id}>{i + 1}. {s.title}</li>
-          ))}
-        </ol>
       </Window>
     </div>
   );

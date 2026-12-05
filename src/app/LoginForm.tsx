@@ -8,12 +8,13 @@ import { ROLE_LABEL, type Role } from "@/lib/types";
 const ROLES: Role[] = ["student", "ta", "teacher"];
 const PICKED: Record<Role, string> = { student: "bg-bubble", ta: "btn-primary", teacher: "btn-sun" };
 
-export default function LoginForm({ needsPin }: { needsPin: boolean }) {
+export default function LoginForm({ needsPin, joinCode }: { needsPin: boolean; /** Set when arriving from a scanned QR link: sign-in continues to that join. */ joinCode?: string }) {
   const [state, action] = useActionState(login, undefined);
   const [role, setRole] = useState<Role>("student");
 
   return (
     <form action={action} className="space-y-4">
+      {joinCode && <input type="hidden" name="join" value={joinCode} />}
       <fieldset className="grid grid-cols-3 gap-2">
         <legend className="mb-1 font-semibold">I am a…</legend>
         {ROLES.map((r) => (
@@ -31,6 +32,13 @@ export default function LoginForm({ needsPin }: { needsPin: boolean }) {
         <span className="mb-1 block font-semibold">Your name</span>
         <input name="name" required maxLength={60} autoFocus className="field" placeholder="e.g. Nicha" />
       </label>
+
+      {role === "student" && (
+        <label className="block">
+          <span className="mb-1 block font-semibold">Return code <span className="font-normal opacity-70">(optional)</span></span>
+          <input name="code" maxLength={12} autoComplete="off" autoCapitalize="characters" className="field uppercase" placeholder="Only when switching device" />
+        </label>
+      )}
 
       {role !== "student" && needsPin && (
         <label className="block">

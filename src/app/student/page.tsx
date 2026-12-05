@@ -2,7 +2,8 @@ import Header from "@/components/Header";
 import Window from "@/components/Window";
 import { Meter, OverallBadge } from "@/components/StatusBadge";
 import { courses, enrollments, progress, workshops } from "@/lib/mongo";
-import { requireUser } from "@/lib/session";
+import CopyButton from "@/components/CopyButton";
+import { ensureReturnCode, requireUser } from "@/lib/session";
 import { overallFor } from "@/lib/status";
 import JoinForm from "./JoinForm";
 
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 
 export default async function StudentHome() {
   const user = await requireUser("student");
+  const returnCode = await ensureReturnCode(user);
   const [mine, enrolled] = await Promise.all([
     (await progress()).find({ studentId: user._id }).sort({ joinedAt: -1 }).toArray(),
     (await enrollments()).find({ studentId: user._id }).sort({ joinedAt: -1 }).toArray(),
@@ -87,6 +89,12 @@ export default async function StudentHome() {
             </ul>
           </section>
         )}
+
+        <p className="mt-10 flex flex-wrap items-center gap-2 text-sm">
+          <span>Switching device? Sign in there with your name and return code</span>
+          <code className="badge bg-paper text-base tracking-widest">{returnCode}</code>
+          <CopyButton text={returnCode} label="Copy return code" />
+        </p>
       </main>
     </>
   );

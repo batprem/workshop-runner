@@ -1,4 +1,5 @@
 import ConfirmButton from "@/components/ConfirmButton";
+import LinkText from "@/components/LinkText";
 import { notFound } from "next/navigation";
 import Header from "@/components/Header";
 import Link from "next/link";
@@ -6,6 +7,7 @@ import { courses, progress, workshops } from "@/lib/mongo";
 import { requireUser } from "@/lib/session";
 import { buildBoard } from "@/lib/status";
 import CopyButton from "@/components/CopyButton";
+import JoinQR from "@/components/JoinQR";
 import Dashboard from "./Dashboard";
 import { deleteWorkshop, toggleWorkshopOpen } from "@/app/actions";
 
@@ -31,15 +33,18 @@ export default async function TeacherWorkshop({ params }: PageProps<"/teacher/[i
               </p>
             )}
             <h1 className="text-3xl font-bold">{w.title}</h1>
-            {w.description && <p className="mt-1">{w.description}</p>}
+            {w.description && <p className="mt-1"><LinkText text={w.description} /></p>}
             <p className="mt-3 flex items-center gap-2">
               Join code
               <span className="joincode rounded-[5px] border-2 border-ink bg-sun px-3 py-0.5 text-2xl">{w.code}</span>
               <CopyButton text={w.code} />
+              <JoinQR code={w.code} />
               {!w.isOpen && <span className="badge bg-paper">Closed</span>}
             </p>
           </div>
           <div className="flex gap-2">
+            <Link href={`/teacher/${w._id}/preview`} className="btn">Preview</Link>
+            <Link href={`/teacher/${w._id}/edit`} className="btn">Edit</Link>
             <form action={toggleWorkshopOpen.bind(null, w._id)}>
               <button className="btn">{w.isOpen ? "Close workshop" : "Reopen workshop"}</button>
             </form>

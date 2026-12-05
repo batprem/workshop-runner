@@ -1,5 +1,5 @@
 import { MongoClient, type Db } from "mongodb";
-import type { AssistDoc, CourseDoc, EnrollmentDoc, ProgressDoc, UserDoc, WorkshopDoc } from "./types";
+import type { AssistDoc, CommentDoc, CourseDoc, EnrollmentDoc, ProgressDoc, QuizDoc, ReadDoc, ReadingDoc, ResponseDoc, UserDoc, WorkshopDoc } from "./types";
 
 declare global {
   var __workshopMongo: Promise<MongoClient> | undefined;
@@ -41,12 +41,29 @@ export async function assists() {
 export async function progress() {
   return (await getDb()).collection<ProgressDoc>("progress");
 }
+export async function readings() {
+  return (await getDb()).collection<ReadingDoc>("readings");
+}
+export async function reads() {
+  return (await getDb()).collection<ReadDoc>("reads");
+}
+export async function quizzes() {
+  return (await getDb()).collection<QuizDoc>("quizzes");
+}
+export async function responses() {
+  return (await getDb()).collection<ResponseDoc>("responses");
+}
+export async function comments() {
+  return (await getDb()).collection<CommentDoc>("comments");
+}
 
 let indexesReady: Promise<void> | undefined;
 export function ensureIndexes() {
   if (!indexesReady) {
     indexesReady = (async () => {
-      const [u, w, p, c, e, a] = await Promise.all([users(), workshops(), progress(), courses(), enrollments(), assists()]);
+      const [u, w, p, c, e, a, rd, rs, q, rp, cm] = await Promise.all([
+        users(), workshops(), progress(), courses(), enrollments(), assists(), readings(), reads(), quizzes(), responses(), comments(),
+      ]);
       // Older versions made (name, role) unique, which merged same-named students into one account.
       await u.dropIndex("nameKey_1_role_1").catch(() => {});
       await Promise.all([
@@ -62,6 +79,7 @@ export function ensureIndexes() {
           { deviceId: 1, nameKey: 1 },
           { unique: true, partialFilterExpression: { role: "student", deviceId: { $exists: true } }, name: "student_device_name_unique" },
         ),
+        u.createIndex({ returnCode: 1 }, { unique: true, partialFilterExpression: { returnCode: { $exists: true } }, name: "student_return_code_unique" }),
         w.createIndex({ code: 1 }, { unique: true }),
         w.createIndex({ courseId: 1, createdAt: 1 }),
         c.createIndex({ code: 1 }, { unique: true }),
@@ -71,6 +89,11 @@ export function ensureIndexes() {
         w.createIndex({ teacherId: 1, createdAt: -1 }),
         p.createIndex({ workshopId: 1, lastActiveAt: -1 }),
         p.createIndex({ studentId: 1, joinedAt: -1 }),
+        rd.createIndex({ courseId: 1, createdAt: 1 }),
+        rs.createIndex({ readingId: 1 }),
+        q.createIndex({ courseId: 1, createdAt: 1 }),
+        rp.createIndex({ quizId: 1 }),
+        cm.createIndex({ readingId: 1, at: 1 }),
       ]);
     })().catch((e) => {
       indexesReady = undefined;

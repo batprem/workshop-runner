@@ -1,4 +1,5 @@
 import Link from "next/link";
+import LinkText from "@/components/LinkText";
 import { notFound } from "next/navigation";
 import ConfirmButton from "@/components/ConfirmButton";
 import CopyButton from "@/components/CopyButton";
@@ -36,7 +37,7 @@ export default async function TaWorkshop({ params }: PageProps<"/ta/[id]">) {
               </p>
             )}
             <h1 className="text-3xl font-bold">{w.title}</h1>
-            {w.description && <p className="mt-1">{w.description}</p>}
+            {w.description && <p className="mt-1"><LinkText text={w.description} /></p>}
             <p className="mt-3 flex flex-wrap items-center gap-2">
               Join code
               <span className="joincode rounded-[5px] border-2 border-ink bg-sun px-3 py-0.5 text-2xl">{w.code}</span>

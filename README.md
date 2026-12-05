@@ -1,4 +1,4 @@
-# Forward Deploy Workshop
+# Forward Deploy Learning
 
 A small Next.js app for running online workshops. Teachers publish a step-by-step
 workshop and watch a live board; students join with a code, tick off steps, and
